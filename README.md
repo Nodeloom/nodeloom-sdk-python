@@ -1,13 +1,19 @@
 # NodeLoom Python SDK
 
-Python SDK for instrumenting AI agents and sending telemetry to [NodeLoom](https://nodeloom.io).
+[NodeLoom](https://nodeloom.io) is a firewall for AI keys. Your apps and agents get a pass instead of the real key, with spending, model and tool limits, and you can shut a pass off at once.
+
+You do not need this SDK to use a pass: any OpenAI or Claude client works (see [Use a pass](#use-a-pass)). The SDK adds three things:
+
+- **Agent activity**: see each agent run, its model calls, tool calls and token usage in NodeLoom
+- **Guardrail checks**: check text for prompt injection, personal data and your own rules
+- **Remote stop**: an agent you stop in NodeLoom can no longer start new runs
 
 ## Features
 
 - Fire-and-forget telemetry that never blocks or crashes your application
 - Automatic batching and retry with exponential backoff
 - Context manager support for traces and spans
-- Built-in integrations for LangChain and CrewAI
+- Built-in integrations for LangChain, CrewAI and Claude Managed Agents
 - Thread-safe client (individual traces/spans are single-threaded)
 - Bounded in-memory queue prevents unbounded memory growth
 - Configurable via constructor arguments
@@ -45,11 +51,30 @@ with client.trace("my-agent", input={"query": "What is NodeLoom?"}) as trace:
     with trace.span("llm-call", type=SpanType.LLM) as span:
         span.set_input({"messages": [{"role": "user", "content": "What is NodeLoom?"}]})
         # ... call your LLM ...
-        span.set_output({"text": "NodeLoom is an AI agent operations platform."})
+        span.set_output({"text": "NodeLoom is a firewall for AI keys."})
         span.set_token_usage(prompt=15, completion=20, model="gpt-5.6-terra")
 
 client.shutdown()
 ```
+
+## Use a pass
+
+Create a pass in NodeLoom, then change the key and the address in the client you already use. Nothing else changes, and the real key never reaches your app.
+
+```python
+from openai import OpenAI
+from anthropic import Anthropic
+
+openai = OpenAI(base_url="https://api.nodeloom.io/gw/openai/v1", api_key="nlp_your_pass")
+claude = Anthropic(base_url="https://api.nodeloom.io/gw/anthropic", api_key="nlp_your_pass")
+```
+
+| Provider | Address |
+|----------|---------|
+| OpenAI | `https://api.nodeloom.io/gw/openai/v1` |
+| Claude | `https://api.nodeloom.io/gw/anthropic` |
+
+If you host NodeLoom yourself, use your own address instead of `https://api.nodeloom.io`. A pass (`nlp_...`) is for model and tool calls. The SDK itself uses an API token (`sdk_...`).
 
 ## Traces and Spans
 
@@ -76,10 +101,10 @@ with client.trace("my-agent") as trace:
             child.set_token_usage(prompt=10, completion=20, model="gpt-5.6-terra")
 ```
 
-### Standalone Events
+### Custom Metrics
 
 ```python
-client.event("guardrail_triggered", level=EventLevel.WARN, data={"rule": "pii_detected"})
+client.metric("answer_seconds", 1.8, unit="s", tags={"region": "eu"})
 ```
 
 ### Error Handling
@@ -149,6 +174,47 @@ with inst.trace_crew("my-crew") as ctx:
         span.set_output({"result": result})
 ```
 
+## Guardrail Checks
+
+```python
+result = client.api.check_guardrails(
+    text=user_input,
+    detect_prompt_injection=True,
+    redact_pii=True,
+    agent_name="my-agent",
+)
+if not result["passed"]:
+    ...  # do not send the text to the model
+```
+
+The check runs on the text you send. It does not look at anything you do not pass to it.
+
+## Remote Stop
+
+When someone stops an agent, or the whole team, in NodeLoom, the SDK learns about it with the next batch of activity or within 60 seconds, and raises `AgentHaltedError` when the agent starts a new trace:
+
+```python
+from nodeloom import AgentHaltedError
+
+try:
+    with client.trace("my-agent") as trace:
+        ...
+except AgentHaltedError as stopped:
+    print("Stopped:", stopped)
+```
+
+A program that has just started does not know about an earlier stop until its first batch. Call `client.api.get_agent_control("my-agent")` first if that matters.
+
+This stops agents that use the SDK to start their runs. To cut off model access no matter what the agent does, stop its pass. New calls are refused at once, and answers that are still running are cut off within seconds:
+
+```python
+client.api.stop_pass(team_id, pass_id, reason="Key may have leaked")
+```
+
+## API Access
+
+`client.api` reads data from NodeLoom: agent runs, passes, calls, costs, metrics and stored keys (names only, never the key). An API token can read, run guardrail checks, report activity, and stop agents and passes. It cannot change anything else, so an agent that is taken over cannot lift its own limits. Make changes in the NodeLoom app.
+
 ## Configuration
 
 | Parameter | Default | Description |
@@ -160,6 +226,7 @@ with inst.trace_crew("my-crew") as ctx:
 | `flush_interval` | `5.0` | Seconds between automatic flushes |
 | `max_retries` | `3` | Retry attempts for failed requests |
 | `queue_max_size` | `10000` | Max queued events before dropping |
+| `control_poll_interval` | `60.0` | Seconds between checks for a remote stop, 0 to turn them off |
 | `timeout` | `10.0` | HTTP request timeout in seconds |
 | `enabled` | `True` | Set to `False` to disable telemetry |
 

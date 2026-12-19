@@ -78,7 +78,7 @@ class ManagedAgentsHandler:
 
         Always tags the check with the handler's agent_name so the backend
         can bind the returned guardrail session id to this agent (required
-        for HARD-mode enforcement) and dispatch incident playbooks.
+        for HARD-mode enforcement).
 
         Returns:
             Guardrail result dict with 'passed', 'violations', 'redactedContent'.

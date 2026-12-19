@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nodeloom-sdk"
-version = "0.10.1"
-description = "Python SDK for NodeLoom AI agent monitoring and telemetry"
+version = "0.11.0"
+description = "Report agent activity, check guardrails and stop AI agents with NodeLoom"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -42,7 +42,7 @@ dev = [
 [project.urls]
 Homepage = "https://nodeloom.io"
 Documentation = "https://docs.nodeloom.io/sdk/python"
-Repository = "https://github.com/nodeloom/nodeloom-python-sdk"
+Repository = "https://github.com/nodeloom/nodeloom-sdk-python"
 
 [tool.setuptools.packages.find]
 where = ["src"]
