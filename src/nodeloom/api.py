@@ -1,14 +1,21 @@
 """REST API client for NodeLoom.
 
-SDK tokens can authenticate against all NodeLoom API endpoints.
-This module provides a typed client for common operations.
+SDK tokens can read, run guardrail checks and stop things.
+They cannot change anything else, so an agent that is taken over cannot lift
+its own limits. Use the NodeLoom app for changes.
 """
 
 import time
 import requests
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from nodeloom.control import ControlRegistry
+
+
+def _segment(value: str) -> str:
+    """Encode one part of a URL path."""
+    return quote(str(value), safe="")
 
 
 class ApiClient:
@@ -49,8 +56,8 @@ class ApiClient:
         """Make an authenticated API request.
 
         Args:
-            method: HTTP method (GET, POST, PUT, DELETE, PATCH)
-            path: API path (e.g., "/api/workflows")
+            method: HTTP method (usually GET)
+            path: API path (e.g., "/api/credentials")
             body: Optional JSON request body
             params: Optional query parameters
 
@@ -83,40 +90,32 @@ class ApiClient:
             return None
         return response.json()
 
-    # ── Workflow Operations ──────────────────────────────────────
-
-    def list_workflows(self, team_id: str) -> List[Dict[str, Any]]:
-        """List all workflows for a team."""
-        return self.request("GET", "/api/workflows", params={"teamId": team_id})
-
-    def get_workflow(self, workflow_id: str) -> Dict[str, Any]:
-        """Get a workflow by ID."""
-        return self.request("GET", f"/api/workflows/{workflow_id}")
-
-    def execute_workflow(
-        self, workflow_id: str, input_data: Optional[Dict[str, Any]] = None
-    ) -> Dict[str, Any]:
-        """Execute a workflow."""
-        return self.request("POST", f"/api/workflows/{workflow_id}/execute", body=input_data or {})
-
     # ── Execution Operations ─────────────────────────────────────
 
     def list_executions(
-        self, team_id: str, page: int = 0, size: int = 20
+        self,
+        team_id: str,
+        page: int = 0,
+        size: int = 20,
+        agent_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """List executions for a team."""
-        return self.request(
-            "GET", "/api/executions", params={"teamId": team_id, "page": page, "size": size}
-        )
+        """List the agent runs of a team, or of one of its agents.
+
+        Returns a page: the runs are in ``content``.
+        """
+        params: Dict[str, Any] = {"page": page, "size": size}
+        if agent_id:
+            params["agentId"] = agent_id
+        return self.request("GET", f"/api/executions/team/{_segment(team_id)}", params=params)
 
     def get_execution(self, execution_id: str) -> Dict[str, Any]:
-        """Get an execution by ID."""
-        return self.request("GET", f"/api/executions/{execution_id}")
+        """Get one agent run with its steps."""
+        return self.request("GET", f"/api/executions/{_segment(execution_id)}")
 
     # ── Credential Operations ────────────────────────────────────
 
     def list_credentials(self, team_id: str) -> List[Dict[str, Any]]:
-        """List credentials for a team."""
+        """List the stored keys of a team. The keys themselves are never returned."""
         return self.request("GET", "/api/credentials", params={"teamId": team_id})
 
     # ── Guardrail Operations ────────────────────────────────────
@@ -147,8 +146,7 @@ class ApiClient:
             detect_semantic_manipulation: Check semantic similarity against reference embeddings
             on_violation: Action on violation - "BLOCKED", "WARNED", or "LOGGED"
             agent_name: SDK agent name. Required to bind the returned
-                guardrail session id to the agent for HARD-mode enforcement
-                and to dispatch incident playbooks on violations.
+                guardrail session id to the agent for HARD-mode enforcement.
             **kwargs: Additional config options (injectionSensitivity, piiTypes, etc.)
 
         Returns:
@@ -172,7 +170,7 @@ class ApiClient:
         # Only include teamId when provided; SDK-token auth lets the backend
         # infer the team from the token so the caller can omit it.
         params = {"teamId": team_id} if team_id else None
-        response = self.request("POST", f"/api/guardrails/check", body=body, params=params)
+        response = self.request("POST", "/api/guardrails/check", body=body, params=params)
 
         # Cache the guardrail session id (when present) so the next trace_start
         # can attach it for HARD-mode required-guardrail enforcement.
@@ -192,145 +190,27 @@ class ApiClient:
                 )
         return response
 
-    # ── Feedback Operations ────────────────────────────────────
-
-    def submit_feedback(
-        self,
-        execution_id: str,
-        rating: int,
-        comment: Optional[str] = None,
-        tags: Optional[Dict[str, str]] = None,
-        trace_id: Optional[str] = None,
-        span_id: Optional[str] = None,
-        user_identifier: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Submit feedback for an execution."""
-        body: Dict[str, Any] = {"execution_id": execution_id, "rating": rating}
-        if comment:
-            body["comment"] = comment
-        if tags:
-            body["tags"] = tags
-        if trace_id:
-            body["trace_id"] = trace_id
-        if span_id:
-            body["span_id"] = span_id
-        if user_identifier:
-            body["user_identifier"] = user_identifier
-        return self.request("POST", "/api/sdk/v1/feedback", body=body)
-
-    def list_feedback(
-        self, execution_id: Optional[str] = None, page: int = 0, size: int = 20
-    ) -> Dict[str, Any]:
-        """List feedback for the team."""
-        params: Dict[str, Any] = {"page": page, "size": size}
-        if execution_id:
-            params["execution_id"] = execution_id
-        return self.request("GET", "/api/sdk/v1/feedback", params=params)
-
-    # ── Sentiment Operations ─────────────────────────────────
-
-    def analyze_sentiment(
-        self, text: str, trace_id: Optional[str] = None
-    ) -> Dict[str, Any]:
-        """Analyze text sentiment. Returns sentiment, score, confidence, emotions."""
-        body: Dict[str, Any] = {"text": text}
-        if trace_id:
-            body["trace_id"] = trace_id
-        return self.request("POST", "/api/sdk/v1/sentiment", body=body)
-
     # ── Cost Operations ──────────────────────────────────────
 
     def get_costs(
         self,
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
-        workflow_id: Optional[str] = None,
+        agent_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Get cost summary for the team."""
+        """Get the cost summary of the team, or of one agent.
+
+        ``from_date`` and ``to_date`` are ISO 8601 times with a time zone,
+        for example ``2026-01-01T00:00:00Z``.
+        """
         params: Dict[str, Any] = {}
         if from_date:
             params["from"] = from_date
         if to_date:
             params["to"] = to_date
-        if workflow_id:
-            params["workflow_id"] = workflow_id
+        if agent_id:
+            params["agentId"] = agent_id
         return self.request("GET", "/api/sdk/v1/costs", params=params)
-
-    # ── Webhook Operations ───────────────────────────────────
-
-    def register_webhook(
-        self,
-        url: str,
-        secret: Optional[str] = None,
-        event_types: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
-        """Register an alert webhook."""
-        body: Dict[str, Any] = {"url": url}
-        if secret:
-            body["secret"] = secret
-        if event_types:
-            body["event_types"] = event_types
-        return self.request("POST", "/api/sdk/v1/alerts/webhooks", body=body)
-
-    def list_webhooks(self) -> List[Dict[str, Any]]:
-        """List registered alert webhooks."""
-        return self.request("GET", "/api/sdk/v1/alerts/webhooks")
-
-    def delete_webhook(self, webhook_id: str) -> None:
-        """Delete an alert webhook."""
-        self.request("DELETE", f"/api/sdk/v1/alerts/webhooks/{webhook_id}")
-
-    # ── Prompt Operations ────────────────────────────────────
-
-    def create_prompt(
-        self,
-        name: str,
-        content: str,
-        description: Optional[str] = None,
-        variables: Optional[Dict[str, Any]] = None,
-        model_hint: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Create or update a prompt template with a new version."""
-        body: Dict[str, Any] = {"name": name, "content": content}
-        if description:
-            body["description"] = description
-        if variables:
-            body["variables"] = variables
-        if model_hint:
-            body["model_hint"] = model_hint
-        return self.request("POST", "/api/sdk/v1/prompts", body=body)
-
-    def get_prompt(
-        self, name: str, version: Optional[int] = None
-    ) -> Dict[str, Any]:
-        """Get a prompt template. Returns latest version if version not specified."""
-        params = {"version": version} if version else None
-        return self.request("GET", f"/api/sdk/v1/prompts/{name}", params=params)
-
-    def list_prompts(self) -> List[Dict[str, Any]]:
-        """List all prompt templates for the team."""
-        return self.request("GET", "/api/sdk/v1/prompts")
-
-    # ── Red Team Operations ──────────────────────────────────
-
-    def start_red_team_scan(
-        self, workflow_id: str, categories: Optional[List[str]] = None
-    ) -> Dict[str, Any]:
-        """Start a red team scan against a workflow/agent."""
-        body: Dict[str, Any] = {"workflow_id": workflow_id}
-        if categories:
-            body["categories"] = categories
-        return self.request("POST", "/api/sdk/v1/redteam/scan", body=body)
-
-    def get_red_team_scan(self, scan_id: str) -> Dict[str, Any]:
-        """Get red team scan status and results."""
-        return self.request("GET", f"/api/sdk/v1/redteam/scan/{scan_id}")
-
-    # ── Evaluation Operations ────────────────────────────────
-
-    def trigger_evaluation(self, execution_id: str) -> Dict[str, Any]:
-        """Trigger LLM-as-Judge evaluation for an execution."""
-        return self.request("POST", "/api/sdk/v1/evaluate", body={"execution_id": execution_id})
 
     # ── Metrics Operations ───────────────────────────────────
 
@@ -340,7 +220,7 @@ class ApiClient:
         from_date: Optional[str] = None,
         to_date: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Get custom metrics aggregation."""
+        """Get custom metrics, summed up. Times as in :meth:`get_costs`."""
         params: Dict[str, Any] = {}
         if name:
             params["name"] = name
@@ -350,20 +230,11 @@ class ApiClient:
             params["to"] = to_date
         return self.request("GET", "/api/sdk/v1/metrics", params=params)
 
-    # ── Agent Callback Operations ──────────────────────────────
-
-    def set_callback_url(self, agent_name: str, callback_url: str) -> Dict[str, Any]:
-        """Register a callback URL for red team testing of an SDK agent."""
-        return self.request("POST", f"/api/sdk/v1/agents/{agent_name}/callback",
-                           body={"callback_url": callback_url})
-
-    def remove_callback_url(self, agent_name: str) -> None:
-        """Remove the callback URL for an SDK agent."""
-        self.request("DELETE", f"/api/sdk/v1/agents/{agent_name}/callback")
+    # ── Agent Guardrails ──────────────────────────────────────
 
     def get_guardrail_config(self, agent_name: str) -> Dict[str, Any]:
-        """Get the current guardrail configuration for an SDK agent (read-only). Configure via NodeLoom UI."""
-        return self.request("GET", f"/api/sdk/v1/agents/{agent_name}/guardrails")
+        """Get the current guardrail configuration for an SDK agent (read-only). Change it in the NodeLoom app."""
+        return self.request("GET", f"/api/sdk/v1/agents/{_segment(agent_name)}/guardrails")
 
     # ── Remote Control (kill switch) ──────────────────────────────
 
@@ -377,10 +248,50 @@ class ApiClient:
         registry is updated with the response so subsequent trace operations
         immediately observe the latest state.
         """
-        response = self.request("GET", f"/api/sdk/v1/agents/{agent_name}/control")
+        response = self.request("GET", f"/api/sdk/v1/agents/{_segment(agent_name)}/control")
         if self._control_registry is not None and isinstance(response, dict):
             self._control_registry.update_from_payload(response)
         return response
+
+    # ── Key Firewall ──────────────────────────────────────────────
+
+    def list_passes(self, team_id: str) -> List[Dict[str, Any]]:
+        """List the passes of a team with their limits and what they spent."""
+        return self.request("GET", f"/api/gateway/team/{_segment(team_id)}/passes")
+
+    def stop_pass(
+        self, team_id: str, pass_id: str, reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Stop a pass at once. Answers that are still running are cut off.
+
+        Only a team admin can start it again, in the NodeLoom app.
+        """
+        return self.request(
+            "POST",
+            f"/api/gateway/team/{_segment(team_id)}/passes/{_segment(pass_id)}/stop",
+            body={"reason": reason} if reason else {},
+        )
+
+    def list_requests(
+        self,
+        team_id: str,
+        pass_id: Optional[str] = None,
+        outcome: Optional[str] = None,
+        page: int = 0,
+        size: int = 50,
+    ) -> Dict[str, Any]:
+        """List calls made with passes, newest first, in ``items``.
+
+        ``outcome`` is one of ALLOWED, BLOCKED, WAITING, FAILED or CUT_OFF.
+        """
+        params: Dict[str, Any] = {"page": page, "size": size}
+        if pass_id:
+            params["passId"] = pass_id
+        if outcome:
+            params["outcome"] = outcome
+        return self.request(
+            "GET", f"/api/gateway/team/{_segment(team_id)}/requests", params=params
+        )
 
     def close(self) -> None:
         """Close the underlying HTTP session."""
