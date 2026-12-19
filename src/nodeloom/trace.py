@@ -202,25 +202,6 @@ class Trace:
 
         self._queue.put(event)
 
-    # -- Feedback ------------------------------------------------------------
-
-    def feedback(self, rating: int, comment: Optional[str] = None) -> None:
-        """Submit feedback for this trace.
-
-        Args:
-            rating: Rating from 1 to 5.
-            comment: Optional comment.
-        """
-        evt: Dict[str, Any] = {
-            "type": "feedback",
-            "trace_id": self._trace_id,
-            "rating": rating,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-        if comment is not None:
-            evt["comment"] = comment
-        self._queue.put(evt)
-
     # -- Context manager -----------------------------------------------------
 
     def __enter__(self) -> "Trace":

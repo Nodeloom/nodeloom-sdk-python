@@ -42,7 +42,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 class CrewAIInstrumentation:
-    """Manual instrumentation helper for CrewAI workflows.
+    """Manual instrumentation helper for CrewAI crews.
 
     Provides context managers that map crew runs to traces and
     individual tasks to spans.

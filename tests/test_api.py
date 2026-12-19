@@ -51,11 +51,11 @@ class TestApiRequest:
         mock_response.json.return_value = [{"id": "wf-1", "name": "Test"}]
 
         with patch.object(client._session, "request", return_value=mock_response) as mock_req:
-            result = client.request("GET", "/api/workflows", params={"teamId": "t1"})
+            result = client.request("GET", "/api/credentials", params={"teamId": "t1"})
 
         mock_req.assert_called_once_with(
             method="GET",
-            url="https://api.nodeloom.io/api/workflows",
+            url="https://api.nodeloom.io/api/credentials",
             json=None,
             params={"teamId": "t1"},
             timeout=30.0,
@@ -70,7 +70,7 @@ class TestApiRequest:
         mock_response.json.return_value = {"executionId": "ex-1"}
 
         with patch.object(client._session, "request", return_value=mock_response):
-            result = client.request("POST", "/api/workflows/wf-1/execute", body={"input": "test"})
+            result = client.request("POST", "/api/guardrails/check", body={"input": "test"})
 
         assert result == {"executionId": "ex-1"}
 
@@ -95,7 +95,7 @@ class TestApiRequest:
 
         with patch.object(client._session, "request", return_value=mock_response):
             with pytest.raises(ApiError) as exc_info:
-                client.request("GET", "/api/workflows")
+                client.request("GET", "/api/credentials")
 
         assert exc_info.value.status_code == 403
         assert "Access denied" in str(exc_info.value)
@@ -110,67 +110,49 @@ class TestApiRequest:
 
         with patch.object(client._session, "request", return_value=mock_response):
             with pytest.raises(ApiError) as exc_info:
-                client.request("GET", "/api/workflows")
+                client.request("GET", "/api/credentials")
 
         assert exc_info.value.status_code == 500
 
 
+T = "team/1"  # ids are encoded, so they can never reach another path
+
+
 class TestConvenienceMethods:
-    """Test convenience methods."""
+    """Every method sends exactly the request the backend expects."""
 
-    def test_list_workflows(self):
+    @pytest.mark.parametrize("call, method, path, params, body", [
+        (lambda a: a.list_executions(T), "GET", "/api/executions/team/team%2F1", {"page": 0, "size": 20}, None),
+        (lambda a: a.list_executions("t", agent_id="a"), "GET", "/api/executions/team/t",
+         {"page": 0, "size": 20, "agentId": "a"}, None),
+        (lambda a: a.get_execution("e 1"), "GET", "/api/executions/e%201", None, None),
+        (lambda a: a.list_credentials("t"), "GET", "/api/credentials", {"teamId": "t"}, None),
+        (lambda a: a.get_costs("f", "t", "a"), "GET", "/api/sdk/v1/costs",
+         {"from": "f", "to": "t", "agentId": "a"}, None),
+        (lambda a: a.get_metrics("m"), "GET", "/api/sdk/v1/metrics", {"name": "m"}, None),
+        (lambda a: a.get_guardrail_config("my agent"), "GET", "/api/sdk/v1/agents/my%20agent/guardrails", None, None),
+        (lambda a: a.get_agent_control("my agent"), "GET", "/api/sdk/v1/agents/my%20agent/control", None, None),
+        (lambda a: a.list_passes("t"), "GET", "/api/gateway/team/t/passes", None, None),
+        (lambda a: a.stop_pass("t", "p", "leaked"), "POST", "/api/gateway/team/t/passes/p/stop", None,
+         {"reason": "leaked"}),
+        (lambda a: a.stop_pass("t", "p"), "POST", "/api/gateway/team/t/passes/p/stop", None, {}),
+        (lambda a: a.list_requests("t", "p", "BLOCKED", 1, 10), "GET", "/api/gateway/team/t/requests",
+         {"page": 1, "size": 10, "passId": "p", "outcome": "BLOCKED"}, None),
+    ])
+    def test_request(self, call, method, path, params, body):
         client = ApiClient(api_key="sdk_test")
-        mock_response = MagicMock()
-        mock_response.ok = True
-        mock_response.status_code = 200
-        mock_response.json.return_value = []
-
-        with patch.object(client._session, "request", return_value=mock_response) as mock_req:
-            client.list_workflows("team-1")
-
+        response = MagicMock(ok=True, status_code=200)
+        response.json.return_value = {}
+        with patch.object(client._session, "request", return_value=response) as mock_req:
+            call(client)
         mock_req.assert_called_once_with(
-            method="GET",
-            url="https://api.nodeloom.io/api/workflows",
-            json=None,
-            params={"teamId": "team-1"},
-            timeout=30.0,
-        )
+            method=method, url="https://api.nodeloom.io" + path, json=body, params=params, timeout=30.0)
 
-    def test_execute_workflow(self):
-        client = ApiClient(api_key="sdk_test")
-        mock_response = MagicMock()
-        mock_response.ok = True
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"id": "ex-1"}
-
-        with patch.object(client._session, "request", return_value=mock_response) as mock_req:
-            client.execute_workflow("wf-1", {"query": "hello"})
-
-        mock_req.assert_called_once_with(
-            method="POST",
-            url="https://api.nodeloom.io/api/workflows/wf-1/execute",
-            json={"query": "hello"},
-            params=None,
-            timeout=30.0,
-        )
-
-    def test_get_execution(self):
-        client = ApiClient(api_key="sdk_test")
-        mock_response = MagicMock()
-        mock_response.ok = True
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"id": "ex-1", "status": "completed"}
-
-        with patch.object(client._session, "request", return_value=mock_response) as mock_req:
-            client.get_execution("ex-1")
-
-        mock_req.assert_called_once_with(
-            method="GET",
-            url="https://api.nodeloom.io/api/executions/ex-1",
-            json=None,
-            params=None,
-            timeout=30.0,
-        )
+    def test_only_reads_checks_and_stops(self):
+        # API tokens are refused for anything else, so no method may offer it.
+        names = [n for n in dir(ApiClient) if not n.startswith("_") and callable(getattr(ApiClient, n))]
+        allowed = ("list_", "get_", "check_guardrails", "stop_pass", "request", "close")
+        assert [n for n in names if not n.startswith(allowed)] == []
 
 
 class TestApiClientFromNodeLoom:

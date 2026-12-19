@@ -98,7 +98,7 @@ class NodeLoomClient:
         """Access the REST API client.
 
         Uses the same API key and endpoint as the telemetry client.
-        SDK tokens can now authenticate against all NodeLoom API endpoints.
+        SDK tokens can read and stop things, but not change anything else.
         """
         if self._api is None:
             from nodeloom.api import ApiClient
@@ -226,31 +226,6 @@ class NodeLoomClient:
             evt["metric_unit"] = unit
         if tags is not None:
             evt["metric_tags"] = tags
-        self._queue.put(evt)
-
-    def feedback(
-        self,
-        trace_id: str,
-        rating: int,
-        comment: Optional[str] = None,
-    ) -> None:
-        """Emit a feedback event tied to a trace.
-
-        Args:
-            trace_id: Trace ID to attach feedback to.
-            rating: Rating from 1 to 5.
-            comment: Optional comment.
-        """
-        from datetime import datetime, timezone
-
-        evt: Dict[str, Any] = {
-            "type": "feedback",
-            "trace_id": trace_id,
-            "rating": rating,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }
-        if comment is not None:
-            evt["comment"] = comment
         self._queue.put(evt)
 
     def flush(self) -> None:
