@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nodeloom-sdk"
-version = "0.11.0"
+version = "0.12.0"
 description = "Report agent activity, check guardrails and stop AI agents with NodeLoom"
 readme = "README.md"
 license = { text = "MIT" }

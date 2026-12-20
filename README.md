@@ -1,9 +1,10 @@
 # NodeLoom Python SDK
 
-[NodeLoom](https://nodeloom.io) is a firewall for AI keys. Your apps and agents get a pass instead of the real key, with spending, model and tool limits, and you can shut a pass off at once.
+[NodeLoom](https://nodeloom.io) is a firewall for AI agents. It limits what they may spend and do, keeps your provider keys out of their reach, and asks a person before something important happens.
 
-You do not need this SDK to use a pass: any OpenAI or Claude client works (see [Use a pass](#use-a-pass)). The SDK adds three things:
+You do not need this SDK to use a pass: any OpenAI or Claude client works (see [Use a pass](#use-a-pass)). The SDK adds four things:
 
+- **Ask a person**: one line before a payment or a delete, and your app goes on or stops
 - **Agent activity**: see each agent run, its model calls, tool calls and token usage in NodeLoom
 - **Guardrail checks**: check text for prompt injection, personal data and your own rules
 - **Remote stop**: an agent you stop in NodeLoom can no longer start new runs
@@ -51,7 +52,7 @@ with client.trace("my-agent", input={"query": "What is NodeLoom?"}) as trace:
     with trace.span("llm-call", type=SpanType.LLM) as span:
         span.set_input({"messages": [{"role": "user", "content": "What is NodeLoom?"}]})
         # ... call your LLM ...
-        span.set_output({"text": "NodeLoom is a firewall for AI keys."})
+        span.set_output({"text": "NodeLoom is a firewall for AI agents."})
         span.set_token_usage(prompt=15, completion=20, model="gpt-5.6-terra")
 
 client.shutdown()
@@ -75,6 +76,26 @@ claude = Anthropic(base_url="https://api.nodeloom.io/gw/anthropic", api_key="nlp
 | Claude | `https://api.nodeloom.io/gw/anthropic` |
 
 If you host NodeLoom yourself, use your own address instead of `https://api.nodeloom.io`. A pass (`nlp_...`) is for model and tool calls. The SDK itself uses an API token (`sdk_...`).
+
+## Ask a person
+
+Give your app a pass and set two variables: `NODELOOM_PASS`, and `NODELOOM_ENDPOINT` if you host NodeLoom yourself.
+
+```python
+import nodeloom  # reads NODELOOM_PASS and NODELOOM_ENDPOINT
+
+answer = nodeloom.ask("send_payment", amount=4200, recipient="ACME")
+if answer.approved:
+    send_payment(4200, "ACME")
+```
+
+The rules and policies of your team answer at once, or a person decides in NodeLoom or Slack, and sees every detail you send. The call waits until then. Without a decision the request expires after 24 hours.
+
+Only `approved` means yes. The status can also be `refused` or `expired`, and problems such as a stopped pass raise an error. Rules for an action start with `app/`, like `app/send_payment`.
+
+Each call is a question of its own. If your app may restart while it waits, set `key="invoice-1093"`: asking again with the same key and details returns to the first question. `timeout`, in seconds, limits how long you wait, and asking again with the same key picks the question up later.
+
+`PassClient(token, endpoint)` takes the pass and the address from your code instead. The call blocks, so in async code use `await asyncio.to_thread(nodeloom.ask, "send_payment", amount=4200)`.
 
 ## Traces and Spans
 
