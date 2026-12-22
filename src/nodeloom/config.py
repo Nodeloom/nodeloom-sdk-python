@@ -6,7 +6,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 
-SDK_VERSION = "0.12.0"
+SDK_VERSION = "0.12.1"
 SDK_LANGUAGE = "python"
 
 DEFAULT_ENDPOINT = "https://api.nodeloom.io"
