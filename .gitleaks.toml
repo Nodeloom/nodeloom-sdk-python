@@ -1,0 +1,18 @@
+# Secret scanning settings (gitleaks). The default rules, minus test values and documentation examples.
+# A line in code that only looks like a secret, such as one that formats a key made at run time,
+# is marked with a "gitleaks:allow" comment where it is.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test values and documentation examples"
+paths = [
+  '''(^|/)src/test/''',
+  '''(^|/)__tests__/''',
+  '''\.(test|spec)\.[cm]?[jt]sx?$''',
+  '''_test\.go$''',
+  '''(^|/)tests?/''',
+  '''(^|/)docs?/''',
+  '''(^|/)\(docs\)/''',
+  '''\.md$''',
+]

@@ -154,6 +154,16 @@ class ControlRegistry:
                 self._team_halted = halted
                 self._team_halt_reason = halt_reason
                 self._team_revision = revision
+            elif (self._team_halted and halt_source != "team"
+                    and revision >= self._team_revision):
+                # The backend reports a team halt with halt_source "team" for as
+                # long as it lasts. A payload at least as fresh as that halt with
+                # any other source ("none" or "agent") means the team was
+                # resumed, so the team-wide flag must clear here or it would
+                # stick until restart.
+                self._team_halted = False
+                self._team_halt_reason = None
+                self._team_revision = revision
 
             if not agent_name:
                 return

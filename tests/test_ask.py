@@ -118,3 +118,44 @@ def test_refuses_details_it_cannot_write(server):
     with pytest.raises(ValueError):
         nodeloom.ask("send_payment", amount=float("nan"))
     assert server.asked == []
+
+
+def test_puts_the_id_into_the_follow_up_address_as_one_part(server):
+    odd = "a/b?c#d"
+    server.answers[:] = [(200, {"id": odd, "status": "waiting", "message": ""}), answer("approved")]
+    assert nodeloom.ask("send_payment")
+    assert server.asked[1][:2] == ("GET", "/gw/ask/a%2Fb%3Fc%23d?wait=45")
+
+
+@pytest.mark.parametrize("endpoint", [
+    "http://api.example.com",
+    "http://localhost.example.com",
+    "http://127.0.0.1.example.com",
+    "http://example.com/localhost",
+])
+def test_warns_when_the_pass_would_travel_in_plain_text(monkeypatch, endpoint):
+    monkeypatch.delenv("NODELOOM_ENDPOINT", raising=False)
+    with pytest.warns(UserWarning, match="does not use HTTPS"):
+        PassClient("nlp_test", endpoint)
+
+
+@pytest.mark.parametrize("endpoint", [
+    "https://api.example.com",
+    "http://localhost:8080",
+    "http://LOCALHOST",
+    "http://127.0.0.1:8080",
+    "http://[::1]:8080",
+    "http://dev.localhost:3000",
+])
+def test_no_warning_for_https_or_this_machine(endpoint):
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        PassClient("nlp_test", endpoint)
+
+
+def test_warns_for_plain_http_from_the_environment(monkeypatch):
+    monkeypatch.setenv("NODELOOM_PASS", "nlp_test")
+    monkeypatch.setenv("NODELOOM_ENDPOINT", "http://nodeloom.internal")
+    with pytest.warns(UserWarning, match="does not use HTTPS"):
+        PassClient()

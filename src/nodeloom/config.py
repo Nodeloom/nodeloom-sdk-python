@@ -1,10 +1,12 @@
 """Configuration dataclass for the NodeLoom SDK."""
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Optional
+from urllib.parse import urlsplit
 
 
-SDK_VERSION = "0.12.0"
+SDK_VERSION = "0.12.1"
 SDK_LANGUAGE = "python"
 
 DEFAULT_ENDPOINT = "https://api.nodeloom.io"
@@ -16,6 +18,35 @@ DEFAULT_TIMEOUT = 10.0
 # Control polling cadence. 0 disables the dedicated poll thread; the registry
 # still updates from telemetry batch responses.
 DEFAULT_CONTROL_POLL_INTERVAL = 60.0
+
+# Hosts where plain HTTP never leaves the machine.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_plaintext_remote(endpoint: str) -> bool:
+    """Return True when ``endpoint`` would send secrets in plain text off the machine.
+
+    HTTPS is always fine. Plain HTTP is only exempt when the host is exactly a
+    loopback name or address, so ``http://localhost.example.com`` still counts.
+    """
+    try:
+        parts = urlsplit(endpoint)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return True
+    if parts.scheme.lower() == "https":
+        return False
+    return not (host in _LOOPBACK_HOSTS or host.endswith(".localhost"))
+
+
+def warn_if_plaintext(endpoint: str, secret_name: str, stacklevel: int = 3) -> None:
+    """Warn when ``endpoint`` is plain HTTP to a host other than this machine."""
+    if endpoint and _is_plaintext_remote(endpoint):
+        warnings.warn(
+            f"NodeLoom endpoint '{endpoint}' does not use HTTPS. "
+            f"{secret_name} will be sent in plaintext. Use HTTPS in production.",
+            stacklevel=stacklevel,
+        )
 
 
 @dataclass(frozen=True)
@@ -57,13 +88,7 @@ class NodeLoomConfig:
     def __post_init__(self) -> None:
         if not self.api_key:
             raise ValueError("api_key is required")
-        if self.endpoint and not self.endpoint.startswith("https://") and "localhost" not in self.endpoint and "127.0.0.1" not in self.endpoint:
-            import warnings
-            warnings.warn(
-                f"NodeLoom endpoint '{self.endpoint}' does not use HTTPS. "
-                "API keys will be sent in plaintext. Use HTTPS in production.",
-                stacklevel=2,
-            )
+        warn_if_plaintext(self.endpoint, "API keys")
         if self.batch_size < 1:
             raise ValueError("batch_size must be at least 1")
         if self.flush_interval <= 0:
