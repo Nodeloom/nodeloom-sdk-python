@@ -12,11 +12,12 @@ from dataclasses import dataclass
 from datetime import date, time as time_of_day
 from decimal import Decimal
 from typing import Any, Dict, Mapping, Optional
+from urllib.parse import quote
 
 import requests
 
 from nodeloom.api import ApiError
-from nodeloom.config import DEFAULT_ENDPOINT
+from nodeloom.config import DEFAULT_ENDPOINT, warn_if_plaintext
 
 _STATUSES = ("approved", "refused", "waiting", "expired")
 # The server holds a question open this long, so an answer arrives at once.
@@ -59,7 +60,9 @@ class PassClient:
         if not token:
             raise ValueError("Set NODELOOM_PASS to a pass from NodeLoom, or hand it to PassClient.")
         self._headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-        self._url = (endpoint or os.environ.get("NODELOOM_ENDPOINT") or DEFAULT_ENDPOINT).rstrip("/") + "/gw/ask"
+        base = (endpoint or os.environ.get("NODELOOM_ENDPOINT") or DEFAULT_ENDPOINT).rstrip("/")
+        warn_if_plaintext(base, "The pass")
+        self._url = base + "/gw/ask"
 
     def ask(self, action: str, details: Optional[Mapping[str, Any]] = None, /, *,
             key: Optional[str] = None, timeout: Optional[float] = None, **more: Any) -> Answer:
@@ -89,7 +92,7 @@ class PassClient:
             if left <= 0:
                 return answer
             started = time.monotonic()
-            answer = self._send("GET", f"{self._url}/{answer.id}", None,
+            answer = self._send("GET", f"{self._url}/{quote(answer.id, safe='')}", None,
                                 {"wait": min(_WAIT_SECONDS, max(1, int(left)))}, _FOLLOW_ATTEMPTS)
             if answer.status == "waiting" and time.monotonic() - started < 1:
                 time.sleep(1)  # The server did not hold the question open

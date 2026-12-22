@@ -13,6 +13,62 @@ from nodeloom.config import NodeLoomConfig
 
 class ControlRegistryTests(unittest.TestCase):
 
+    def _team_halt(self, registry, revision=1_000_000):
+        registry.update_from_payload({
+            "agent_name": "agent-1",
+            "halted": True,
+            "halt_source": "team",
+            "halt_reason": "incident response",
+            "revision": revision,
+        })
+        self.assertTrue(registry.is_halted("agent-1"))
+        self.assertTrue(registry.is_halted("other-agent"))
+
+    def test_team_halt_then_resume_clears_the_team_flag(self):
+        registry = ControlRegistry()
+        self._team_halt(registry)
+        # Resume bumps the team revision; the backend now reports source "none".
+        registry.update_from_payload({
+            "agent_name": "agent-1",
+            "halted": False,
+            "halt_source": "none",
+            "revision": 2_000_000,
+        })
+        for name in ("agent-1", "other-agent"):
+            state = registry.get(name)
+            self.assertFalse(state.halted, name)
+            self.assertNotEqual(state.halt_source, "team")
+            self.assertIsNone(state.halt_reason)
+
+    def test_team_resume_keeps_an_agent_halt(self):
+        registry = ControlRegistry()
+        self._team_halt(registry)
+        registry.update_from_payload({
+            "agent_name": "agent-1",
+            "halted": True,
+            "halt_source": "agent",
+            "halt_reason": "own stop",
+            "revision": 2_000_001,
+        })
+        state = registry.get("agent-1")
+        self.assertTrue(state.halted)
+        self.assertEqual(state.halt_source, "agent")
+        self.assertEqual(state.halt_reason, "own stop")
+        self.assertFalse(registry.is_halted("other-agent"))
+
+    def test_older_non_team_payload_does_not_clear_a_team_halt(self):
+        registry = ControlRegistry()
+        self._team_halt(registry, revision=2_000_000)
+        registry.update_from_payload({
+            "agent_name": "other-agent",
+            "halted": False,
+            "halt_source": "none",
+            "revision": 1_000_005,
+        })
+        self.assertTrue(registry.is_halted("agent-1"))
+        self.assertTrue(registry.is_halted("other-agent"))
+        self.assertEqual(registry.get("other-agent").halt_source, "team")
+
     def test_get_unknown_agent_returns_default(self):
         registry = ControlRegistry()
         state = registry.get("agent-1")
@@ -124,7 +180,11 @@ class ControlRegistryTests(unittest.TestCase):
         self.assertEqual(registry.get("agent-1").guardrail_session_ttl_seconds, 300)
 
     def test_agent_source_payload_does_not_clear_team_halt(self):
-        """Regression guard: agent-sourced payloads must never mutate team-wide state."""
+        """A stale agent-sourced payload (older than the team halt) must not clear it.
+
+        Fresher non-team payloads do clear it: see
+        test_team_halt_then_resume_clears_the_team_flag.
+        """
         registry = ControlRegistry()
         # Team halt arrives with high revision
         registry.update_from_payload({
@@ -135,12 +195,12 @@ class ControlRegistryTests(unittest.TestCase):
             "revision": 1_000_000,
             "require_guardrails": "OFF",
         })
-        # Stale or equal-revision agent-source payload arrives with halted=False
+        # Stale agent-source payload (sent before the team halt) arrives late
         registry.update_from_payload({
             "agent_name": "agent-1",
             "halted": False,
             "halt_source": "agent",
-            "revision": 2_000_000,  # even a higher revision
+            "revision": 999_999,
             "require_guardrails": "OFF",
         })
         # Team halt must still be active
