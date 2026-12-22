@@ -1,0 +1,18 @@
+# Folders Semgrep skips. Listing them here replaces Semgrep's own defaults, so they are all spelled out.
+node_modules/
+.next/
+dist/
+build/
+target/
+coverage/
+.claude/
+# Tests hold fake keys and tokens on purpose, to check the detectors (Semgrep's own default skips them too)
+src/test/
+__tests__/
+tests/
+test/
+*.test.ts
+*.test.tsx
+*.spec.ts
+*_test.go
+test_*.py
